@@ -32,7 +32,6 @@ import os
 import plistlib
 import re
 import shutil
-import subprocess
 import tempfile
 import urllib.request
 from dataclasses import dataclass, field, replace

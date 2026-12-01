@@ -81,4 +81,4 @@ jobs:
           grep -q getMarketCanopyAiSession "deploy/{9DC93CDB-B576-4F0C-B55E-FCC9C48DD777}/index.js"
 
       - name: In-editor AI plugin tests
-        run: AI_PLUGIN_DIR="$RUNNER_TEMP/ow/onlyoffice.github.io/sdkjs-plugins/content/ai" node --test tests/ai-plugin/plugin.test.mjs
+        run: AI_PLUGIN_DIR="$RUNNER_TEMP/ow/onlyoffice.github.io/sdkjs-plugins/content/ai" node --test tests/ai-plugin/plugin.test.mjs tests/ai-plugin/write-macro.test.mjs

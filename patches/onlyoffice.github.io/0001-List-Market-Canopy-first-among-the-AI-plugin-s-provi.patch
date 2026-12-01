@@ -14,10 +14,18 @@ Canopy: the session supplies both for every request, and its models
 are the session's aliases. The Custom providers button is hidden: a
 custom provider is a JavaScript file that runs in the plugin page,
 which can read the Market Canopy session.
+
+writeMacro (2026-12-01) says what happened: a read-only document is
+refused before the macro runs, an editor that answers nothing is an
+error, and a macro that returns no value is reported as unconfirmed
+with a hint to read the change back. Upstream answered "Function
+executed successfully" in all three cases, so the agent told the
+person an edit was done when the editor never ran it.
 ---
- .../content/ai/scripts/aiModelEdit.js         | 25 +++++++++++++------
- .../ai/scripts/engine/providers/config.json   |  2 ++
- 2 files changed, 19 insertions(+), 8 deletions(-)
+ .../content/ai/scripts/aiModelEdit.js         | 25 +++--
+ .../ai/scripts/engine/providers/config.json   |  2 +
+ .../content/ai/scripts/helpers/helpers.js     | 94 ++++++++-----------
+ 3 files changed, 56 insertions(+), 65 deletions(-)
 
 diff --git a/sdkjs-plugins/content/ai/scripts/aiModelEdit.js b/sdkjs-plugins/content/ai/scripts/aiModelEdit.js
 index 31c1e9c..2640667 100644
@@ -95,3 +103,133 @@ index 92da70b..abacaef 100644
  	"openai",
  	"google-gemini",
  	"anthropic",
+diff --git a/sdkjs-plugins/content/ai/scripts/helpers/helpers.js b/sdkjs-plugins/content/ai/scripts/helpers/helpers.js
+index 6887479..ab91f7e 100644
+--- a/sdkjs-plugins/content/ai/scripts/helpers/helpers.js
++++ b/sdkjs-plugins/content/ai/scripts/helpers/helpers.js
+@@ -28,10 +28,44 @@
+  * Creative Commons Attribution-ShareAlike 4.0 International. See the License
+  * terms at http://creativecommons.org/licenses/by-sa/4.0/legalcode
+  *
++ * Modified by Market Canopy on 2026-12-01 for Market Canopy Office: writeMacro
++ * reports whether the editor ran the macro and what it returned.
++ *
+  */
+ 
+ var HELPERS = {};
+ 
++// Market Canopy: writeMacro says what happened. Upstream answered "Function
++// executed successfully" whenever the macro returned nothing, including when
++// the editor never ran it (a read-only document answers no value at all), so
++// the model could not tell a write that landed from one that did not.
++async function runMacroReportingOutcome(code) {
++	if (window.Asc.plugin.info && window.Asc.plugin.info.isViewMode) {
++		throw new window.AgentState.ToolError("The document is open read-only, so the macro was not run and nothing changed. Tell the person to open the document for editing, then try again.");
++	}
++	Asc.scope.macroCode = code;
++	let returnValue = await Asc.Editor.callCommand(function() {
++		try {
++			var __result = eval(Asc.scope.macroCode);
++			return { onlyoffice_id_ran: true, onlyoffice_id_result: (__result === undefined ? null : __result) };
++		} catch(e) {
++			return { onlyoffice_id_error_message: e.name + ": " + e.message };
++		}
++	});
++
++	if (!returnValue || typeof returnValue !== "object") {
++		throw new window.AgentState.ToolError("The editor did not run the macro, so nothing changed. The document may be read-only, locked by another person, or still loading.");
++	}
++	if (returnValue.onlyoffice_id_error_message) {
++		throw new window.AgentState.ToolError(returnValue.onlyoffice_id_error_message);
++	}
++	if (returnValue.onlyoffice_id_result !== null && returnValue.onlyoffice_id_result !== undefined) {
++		return returnValue.onlyoffice_id_result;
++	}
++	return "The macro ran to the end without an error and returned no value. That does not show what changed: read the changed part back with writeMacro before telling the person it is done.";
++}
++
++
+ HELPERS.word = [];
+ HELPERS.word.push((function(){
+ 	let func = new RegisteredFunction({
+@@ -1186,25 +1220,7 @@ text.join('\\n');`
+ 	});
+ 
+ 	func.call = async function(params) {
+-		Asc.scope.macroCode = params.code;
+-		let returnValue = await Asc.Editor.callCommand(function() {
+-			try {
+-				var __result = eval(Asc.scope.macroCode);
+-				if (__result !== undefined && __result !== null) {
+-					return { onlyoffice_id_result: __result };
+-				}
+-			} catch(e) {
+-				return { onlyoffice_id_error_message : e.name + ": " + e.message };
+-			}
+-		});
+-
+-		if (returnValue && returnValue.onlyoffice_id_error_message) {
+-			throw new window.AgentState.ToolError(returnValue.onlyoffice_id_error_message);
+-		}
+-
+-		if (returnValue && returnValue.onlyoffice_id_result !== undefined) {
+-			return returnValue.onlyoffice_id_result;
+-		}
++		return runMacroReportingOutcome(params.code);
+ 	};
+ 
+ 	return func;
+@@ -4187,25 +4203,7 @@ oSlide.SetBackground(oFill);`
+ 	});
+ 
+ 	func.call = async function(params) {
+-		Asc.scope.macroCode = params.code;
+-		let returnValue = await Asc.Editor.callCommand(function() {
+-			try {
+-				var __result = eval(Asc.scope.macroCode);
+-				if (__result !== undefined && __result !== null) {
+-					return { onlyoffice_id_result: __result };
+-				}
+-			} catch(e) {
+-				return { onlyoffice_id_error_message: e.name + ": " + e.message };
+-			}
+-		});
+-
+-		if (returnValue && returnValue.onlyoffice_id_error_message) {
+-			throw new window.AgentState.ToolError(returnValue.onlyoffice_id_error_message);
+-		}
+-
+-		if (returnValue && returnValue.onlyoffice_id_result !== undefined) {
+-			return returnValue.onlyoffice_id_result;
+-		}
++		return runMacroReportingOutcome(params.code);
+ 	};
+ 
+ 	return func;
+@@ -8111,25 +8109,7 @@ values;`
+ 	});
+ 
+ 	func.call = async function(params) {
+-		Asc.scope.macroCode = params.code;
+-		let returnValue = await Asc.Editor.callCommand(function() {
+-			try {
+-				var __result = eval(Asc.scope.macroCode);
+-				if (__result !== undefined && __result !== null) {
+-					return { onlyoffice_id_result: __result };
+-				}
+-			} catch(e) {
+-				return { onlyoffice_id_error_message: e.name + ": " + e.message };
+-			}
+-		});
+-
+-		if (returnValue && returnValue.onlyoffice_id_error_message) {
+-			throw new window.AgentState.ToolError(returnValue.onlyoffice_id_error_message);
+-		}
+-
+-		if (returnValue && returnValue.onlyoffice_id_result !== undefined) {
+-			return returnValue.onlyoffice_id_result;
+-		}
++		return runMacroReportingOutcome(params.code);
+ 	};
+ 
+ 	return func;

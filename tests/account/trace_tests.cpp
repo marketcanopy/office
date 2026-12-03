@@ -495,7 +495,10 @@ namespace
 		};
 		std::vector<CCase> cases;
 		cases.push_back(CCase{"the start page as Windows and Linux load it", page + L"?waitingloader=yes&lang=en", true});
-		cases.push_back(CCase{"the start page as macOS loads it", L"file:///Applications/MarketCanopyOffice.app/Contents/Resources/index.html", true});
+		// ASCCommonViewController loadStartPage: onlyoffice://plugin/<Resources>/login/index.html?lang=..&portal=
+		cases.push_back(CCase{"the start page as macOS loads it", plugin + app + L"/login/index.html?lang=en&portal=", true});
+		cases.push_back(CCase{"a file URL", L"file:///Applications/MarketCanopyOffice.app/Contents/Resources/index.html", false});
+		cases.push_back(CCase{"another page in the login folder", plugin + app + L"/login/other.html", false});
 		cases.push_back(CCase{"another page in the application folder", plugin + app + L"/other.html", false});
 		cases.push_back(CCase{"the editors' page", plugin + editors, false});
 		cases.push_back(CCase{"a system plugin page", plugin + app + L"/editors/sdkjs-plugins/{9DC93CDB-B576-4F0C-B55E-FCC9C48DD777}/index.html", false});

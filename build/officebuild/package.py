@@ -29,9 +29,10 @@ release manifest.
 import glob
 import json
 import os
+import plistlib
 import re
 import shutil
-import subprocess
+import tempfile
 import urllib.request
 from dataclasses import dataclass, field, replace
 from typing import Dict, List
@@ -375,6 +376,11 @@ def _mach_o_files(app: str) -> List[str]:
     return sorted(set(found), key=lambda path: path.count(os.sep), reverse=True)
 
 
+def _mac_helper_apps(app: str) -> List[str]:
+    """The CEF helper apps directly in Contents/Frameworks (not Sparkle's)."""
+    return sorted(glob.glob(os.path.join(glob.escape(app), "Contents", "Frameworks", "editors_helper*.app")))
+
+
 def _codesign(ctx: Context, path: str, entitlements: str = "") -> None:
     args = [
         "codesign",
@@ -393,22 +399,31 @@ def _codesign(ctx: Context, path: str, entitlements: str = "") -> None:
 
 
 def _notarize(ctx: Context, path: str) -> None:
-    util.run(
-        [
-            "xcrun",
-            "notarytool",
-            "submit",
-            path,
-            "--key",
-            os.environ["APPLE_API_KEY_PATH"],
-            "--key-id",
-            os.environ["APPLE_API_KEY_ID"],
-            "--issuer",
-            os.environ["APPLE_API_ISSUER"],
-            "--wait",
-        ],
+    auth = [
+        "--key",
+        os.environ["APPLE_API_KEY_PATH"],
+        "--key-id",
+        os.environ["APPLE_API_KEY_ID"],
+        "--issuer",
+        os.environ["APPLE_API_ISSUER"],
+    ]
+    result = util.run(
+        ["xcrun", "notarytool", "submit", path, "--wait", "--output-format", "json"] + auth,
+        check=False,
+        capture=True,
         dry_run=ctx.dry_run,
     )
+    if ctx.dry_run:
+        return
+    try:
+        submission = json.loads(result)
+    except json.JSONDecodeError as exc:
+        raise util.BuildError("Apple notarization returned no submission result for %s" % path) from exc
+    util.log("Apple notarization for %s: %s" % (path, submission))
+    if submission.get("status") != "Accepted":
+        if submission.get("id"):
+            util.run(["xcrun", "notarytool", "log", submission["id"]] + auth, check=False)
+        raise util.BuildError("Apple did not accept %s for notarization" % path)
 
 
 def mac_installers(ctx: Context) -> List[str]:
@@ -428,7 +443,22 @@ def mac_installers(ctx: Context) -> List[str]:
         )
         for path in [] if ctx.dry_run else _mach_o_files(app):
             _codesign(ctx, path)
-        _codesign(ctx, app, entitlements)
+        if ctx.dry_run:
+            _codesign(ctx, app, entitlements)
+        else:
+            with open(entitlements, "rb") as source:
+                release_entitlements = plistlib.load(source)
+            release_entitlements.pop("com.apple.security.get-task-allow", None)
+            with tempfile.NamedTemporaryFile(suffix=".entitlements") as release:
+                plistlib.dump(release_entitlements, release)
+                release.flush()
+                # The editors_helper apps run Chromium's renderer and GPU
+                # processes under the hardened runtime; without the app's
+                # entitlements (allow-jit above all) every renderer stops at
+                # a CHECK and no page loads (10.0.0-mc.4 and mc.5).
+                for helper in _mac_helper_apps(app):
+                    _codesign(ctx, helper, release.name)
+                _codesign(ctx, app, release.name)
         util.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", app], dry_run=ctx.dry_run)
         submission = os.path.join(ctx.work_root, "stage", ctx.target + "-notarize.zip")
         util.run(["ditto", "-c", "-k", "--keepParent", app, submission], dry_run=ctx.dry_run)
@@ -469,14 +499,17 @@ def mac_installers(ctx: Context) -> List[str]:
         util.run(["xcrun", "stapler", "staple", dmg], dry_run=ctx.dry_run)
         sparkle_key = os.environ.get("OFFICE_SPARKLE_ED_PRIVATE_KEY", "")
         if sparkle_key and not ctx.dry_run:
-            sign_update = os.path.join(dirs["macos"], "Vendor", "Sparkle", "bin", "sign_update")
-            signature = subprocess.run(
-                [sign_update, "--ed-key-file", "-", os.path.join(ctx.out_dir, zip_name)],
-                input=sparkle_key,
-                stdout=subprocess.PIPE,
-                text=True,
-                check=True,
-            ).stdout
+            sign_update = os.environ.get("OFFICE_SPARKLE_SIGN_UPDATE") or os.path.join(
+                dirs["macos"], "Vendor", "Sparkle", "bin", "sign_update"
+            )
+            # Both the vendored signer and current Sparkle accept a key file.
+            with tempfile.NamedTemporaryFile(mode="w", encoding="ascii") as key:
+                key.write(sparkle_key.strip())
+                key.flush()
+                signature = util.run(
+                    [sign_update, os.path.join(ctx.out_dir, zip_name), "-f", key.name],
+                    capture=True,
+                )
             with open(os.path.join(ctx.out_dir, zip_name + ".sparkle.json"), "w", encoding="utf-8") as handle:
                 json.dump({"archive": zip_name, "attributes": signature.strip()}, handle, indent=2)
                 handle.write("\n")

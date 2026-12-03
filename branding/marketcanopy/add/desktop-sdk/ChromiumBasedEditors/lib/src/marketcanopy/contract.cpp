@@ -964,12 +964,11 @@ namespace NSMarketCanopy
 
 	bool IsStartPageUrl(const std::wstring& url, const std::wstring& localEditorsPath)
 	{
-		// macOS loads the start page from a file URL
-		if (url.compare(0, 8, L"file:///") == 0)
-			return true;
-		// Windows and Linux load <application folder>/index.html through the
-		// plugin scheme (desktop-apps HTML_SCHEME); the editors live at
-		// <application folder>/editors/web-apps/apps/api/documents/index.html.
+		// Every shell loads the start page through the plugin scheme (desktop-apps
+		// HTML_SCHEME): Windows and Linux <application folder>/index.html, macOS
+		// <Resources>/login/index.html (ASCCommonViewController loadStartPage).
+		// The editors live at <that folder>/editors/web-apps/apps/api/documents/index.html.
+		// No file URL counts: macOS never loads the start page from one.
 		const std::wstring scheme = L"onlyoffice://plugin/";
 		const std::wstring editors = L"/editors/web-apps/apps/api/documents/index.html";
 		if (url.compare(0, scheme.size(), scheme) != 0)
@@ -988,7 +987,7 @@ namespace NSMarketCanopy
 		decoded = Normalize(decoded);
 		if (HasDotSegment(decoded) || HasDotSegment(root))
 			return false;
-		return decoded == root + L"/index.html";
+		return decoded == root + L"/index.html" || decoded == root + L"/login/index.html";
 	}
 
 	bool IsAiSessionFrame(const std::wstring& frameUrl, const std::wstring& systemPluginsDir)

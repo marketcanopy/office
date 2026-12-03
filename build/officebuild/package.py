@@ -376,6 +376,11 @@ def _mach_o_files(app: str) -> List[str]:
     return sorted(set(found), key=lambda path: path.count(os.sep), reverse=True)
 
 
+def _mac_helper_apps(app: str) -> List[str]:
+    """The CEF helper apps directly in Contents/Frameworks (not Sparkle's)."""
+    return sorted(glob.glob(os.path.join(glob.escape(app), "Contents", "Frameworks", "editors_helper*.app")))
+
+
 def _codesign(ctx: Context, path: str, entitlements: str = "") -> None:
     args = [
         "codesign",
@@ -447,6 +452,12 @@ def mac_installers(ctx: Context) -> List[str]:
             with tempfile.NamedTemporaryFile(suffix=".entitlements") as release:
                 plistlib.dump(release_entitlements, release)
                 release.flush()
+                # The editors_helper apps run Chromium's renderer and GPU
+                # processes under the hardened runtime; without the app's
+                # entitlements (allow-jit above all) every renderer stops at
+                # a CHECK and no page loads (10.0.0-mc.4 and mc.5).
+                for helper in _mac_helper_apps(app):
+                    _codesign(ctx, helper, release.name)
                 _codesign(ctx, app, release.name)
         util.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", app], dry_run=ctx.dry_run)
         submission = os.path.join(ctx.work_root, "stage", ctx.target + "-notarize.zip")

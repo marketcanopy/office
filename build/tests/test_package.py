@@ -1,4 +1,5 @@
 import os
+import plistlib
 import shutil
 import tempfile
 import unittest
@@ -255,3 +256,71 @@ class WindowsStageThemes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MacSigning(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.TemporaryDirectory()
+        self.addCleanup(self.work.cleanup)
+        self.app = os.path.join(self.work.name, "Market Canopy Office.app")
+        frameworks = os.path.join(self.app, "Contents", "Frameworks")
+        for helper in ("editors_helper.app", "editors_helper (GPU).app", "editors_helper (Renderer).app"):
+            os.makedirs(os.path.join(frameworks, helper, "Contents", "MacOS"))
+        os.makedirs(os.path.join(frameworks, "Sparkle.framework", "Versions", "B", "Updater.app"))
+
+    def test_the_chromium_helpers_are_found_but_not_sparkles_apps(self):
+        self.assertEqual(
+            [os.path.basename(path) for path in package._mac_helper_apps(self.app)],
+            ["editors_helper (GPU).app", "editors_helper (Renderer).app", "editors_helper.app"],
+        )
+
+    def test_the_helpers_are_signed_with_the_release_entitlements_before_the_app(self):
+        # 10.0.0-mc.4 and mc.5 signed the helpers without entitlements, so
+        # every renderer stopped at a CHECK under the hardened runtime.
+        macos = os.path.join(self.work.name, "desktop-apps", "macos")
+        entitlements = os.path.join(macos, "ONLYOFFICE", "Resources", "ONLYOFFICE-arm", "ONLYOFFICE.entitlements")
+        os.makedirs(os.path.dirname(entitlements))
+        with open(entitlements, "wb") as handle:
+            plistlib.dump({"com.apple.security.cs.allow-jit": True, "com.apple.security.get-task-allow": True}, handle)
+        signed = []
+
+        def codesign(ctx, path, entitlements=""):
+            granted = {}
+            if entitlements:
+                with open(entitlements, "rb") as handle:
+                    granted = plistlib.load(handle)
+            signed.append((os.path.basename(path), granted))
+
+        ctx = package.Context(
+            work_root=self.work.name,
+            out_root=os.path.join(self.work.name, "out"),
+            target="mac-arm64",
+            version="10.0.0-mc.5",
+            product_version="10.0.0",
+            build_number="5",
+            branded=True,
+            sign=True,
+            dry_run=False,
+        )
+        environment = {
+            "APPLE_SIGNING_IDENTITY": "Developer ID Application: Test (TEAMID)",
+            "APPLE_API_KEY_PATH": "key.p8",
+            "APPLE_API_KEY_ID": "KEY",
+            "APPLE_API_ISSUER": "issuer",
+        }
+        with mock.patch.dict(os.environ, environment), mock.patch.object(util, "run"), mock.patch.object(
+            package, "_mac_dirs", return_value={"macos": macos}
+        ), mock.patch.object(package, "mac_app", return_value=self.app), mock.patch.object(
+            package, "_mach_o_files", return_value=[]
+        ), mock.patch.object(package, "_notarize"), mock.patch.object(package, "_codesign", side_effect=codesign):
+            package.mac_installers(ctx)
+        release = {"com.apple.security.cs.allow-jit": True}
+        self.assertEqual(
+            signed[:4],
+            [
+                ("editors_helper (GPU).app", release),
+                ("editors_helper (Renderer).app", release),
+                ("editors_helper.app", release),
+                ("Market Canopy Office.app", release),
+            ],
+        )

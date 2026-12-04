@@ -12,10 +12,14 @@ removed.
 
 The AI Tools item opened the add-on's tool gallery, which Office does
 not have, so it is removed too.
+
+macOS has its own start-page readiness handler. Remove its integrated
+add-on broadcast as well so AI stays in the document editors.
 ---
  .../src/routes/home/components/RecentList.jsx | 21 +-------
  common/loginpage/src/shell/Sidebar.jsx        | 53 ++-----------------
- 2 files changed, 6 insertions(+), 68 deletions(-)
+ macos/ONLYOFFICE/AppDelegate.mm               |  4 +-
+ 3 files changed, 7 insertions(+), 71 deletions(-)
 
 diff --git a/common/loginpage/src/routes/home/components/RecentList.jsx b/common/loginpage/src/routes/home/components/RecentList.jsx
 index 5eb2d56..ac1c231 100644
@@ -144,3 +148,24 @@ index 377fdc4..c687268 100644
        <For each={extPlugins()}>
          {(plugin) => (
            <MenuItem
+diff --git a/macos/ONLYOFFICE/AppDelegate.mm b/macos/ONLYOFFICE/AppDelegate.mm
+index 95843b2..d437994 100644
+--- a/macos/ONLYOFFICE/AppDelegate.mm
++++ b/macos/ONLYOFFICE/AppDelegate.mm
+@@ -1,6 +1,7 @@
+ /*
+  * Copyright (C) Ascensio System SIA, 2009-2026
+  * Modified by Market Canopy on 2026-10-24 for Market Canopy Office: scheme action and command links ignored.
++ * Modified by Market Canopy on 2026-12-03 for Market Canopy Office: no AI agent on the start page.
+  * Modified by Market Canopy on 2026-10-24 for Market Canopy Office: scheme links go to the account module first.
+  *
+  * This program is a free software product. You can redistribute it and/or
+@@ -1998,8 +1999,5 @@ - (void)onStartPageReady:(NSNotification *)notification {
+     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+         [self checkAndSuggestAddonUpdate];
+     });
+-#elif !defined(_V8_VERSION)
+-    NSDictionary *jsonObj = @{@"integrated": @(true)};
+-    ASCApplicationManager::sendCommandTo(SEND_TO_ALL_START_PAGE, L"addon:status", [[jsonObj jsonString] stdwstring]);
+ #endif
+ }

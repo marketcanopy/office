@@ -39,6 +39,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -56,7 +57,9 @@ MACOS_RESOURCES = (
     "desktop-apps/macos/ONLYOFFICE/Resources/ONLYOFFICE-arm",
     "desktop-apps/macos/ONLYOFFICE/Resources/ONLYOFFICE-x86_64",
 )
-UPSTREAM_BUNDLE_NAME = '"CFBundleName" = "ONLYOFFICE";'
+# Every localized bundle name line. Most say ONLYOFFICE, but some languages
+# translate it (si: "ඔන්ලිඔෆිස්", ur and ur-PK: "صرف آفس"), so match the key, not the value.
+BUNDLE_NAME_LINE = re.compile(r'^(\s*"CFBundle(?:Display)?Name"\s*=\s*)"[^"\n]*";', re.MULTILINE)
 
 
 def fail(message):
@@ -294,23 +297,29 @@ def write_notices(build):
 
 
 def name_macos_bundle(settings):
-    """142 localized InfoPlist.strings set CFBundleName to ONLYOFFICE; a patch
-    would be 284 changed lines for one value, so the build rewrites it."""
-    bundle_name = '"CFBundleName" = "%s";' % settings["identity"]["macos"]["bundleName"]
+    """142 localized InfoPlist.strings name the bundle ONLYOFFICE, or a
+    translation of it; a patch would be 284 changed lines for one value, so the
+    build rewrites every CFBundleName and CFBundleDisplayName line."""
+    bundle_name = settings["identity"]["macos"]["bundleName"]
     count = 0
     for folder in MACOS_RESOURCES:
         root = os.path.join(WORKSPACE, folder)
         for current, _, files in os.walk(root):
-            if "InfoPlist.strings" not in files:
-                continue
-            path = os.path.join(current, "InfoPlist.strings")
-            with open(path, "r", encoding="utf-8") as handle:
-                text = handle.read()
-            if UPSTREAM_BUNDLE_NAME in text:
-                with open(path, "w", encoding="utf-8") as handle:
-                    handle.write(text.replace(UPSTREAM_BUNDLE_NAME, bundle_name))
-                count += 1
+            if "InfoPlist.strings" in files:
+                count += name_strings_file(os.path.join(current, "InfoPlist.strings"), bundle_name)
     log("named the macOS bundle in %d InfoPlist.strings" % count)
+
+
+def name_strings_file(path, bundle_name):
+    """Set every bundle name line in one InfoPlist.strings; 1 if it changed."""
+    with open(path, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    named = BUNDLE_NAME_LINE.sub(lambda match: '%s"%s";' % (match.group(1), bundle_name), text)
+    if named == text:
+        return 0
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(named)
+    return 1
 
 
 def main():

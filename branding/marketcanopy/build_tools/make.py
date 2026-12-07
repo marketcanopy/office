@@ -60,6 +60,19 @@ MACOS_RESOURCES = (
 # Every localized bundle name line. Most say ONLYOFFICE, but some languages
 # translate it (si: "ඔන්ලිඔෆිස්", ur and ur-PK: "صرف آفس"), so match the key, not the value.
 BUNDLE_NAME_LINE = re.compile(r'^(\s*"CFBundle(?:Display)?Name"\s*=\s*)"[^"\n]*";', re.MULTILINE)
+# The text the app shows: Qt translations on Windows and Linux (compiled to the .qm
+# files resources.qrc embeds), and the macOS strings and menu. Upstream names the
+# product ONLYOFFICE in them ("Save as ONLYOFFICE PDF Form", "Quit ONLYOFFICE").
+UPSTREAM_NAME = "ONLYOFFICE"
+QT_LANGS = "desktop-apps/win-linux/langs"
+MACOS_TEXT = "desktop-apps/macos/ONLYOFFICE"
+MACOS_STRINGS_FILES = ("Localizable.strings", "Main.strings")
+MACOS_STORYBOARD = "desktop-apps/macos/ONLYOFFICE/Base.lproj/Main.storyboard"
+# One Qt message: the source is the lookup key, so only the translation changes.
+QT_MESSAGE = re.compile(r"(<source>)(.*?)(</source>.*?<translation)([^>]*)(>)(.*?)(</translation>)", re.DOTALL)
+# One "key" = "value"; line of a .strings file: the key is the lookup, so only the value changes.
+STRINGS_VALUE = re.compile(r'^(\s*"(?:[^"\\\n]|\\.)*"\s*=\s*")((?:[^"\\\n]|\\.)*)(";)', re.MULTILINE)
+STORYBOARD_TITLE = re.compile(r'(\btitle=")([^"]*)(")')
 
 
 def fail(message):
@@ -322,6 +335,106 @@ def name_strings_file(path, bundle_name):
     return 1
 
 
+def rebrand(text, product):
+    return text.replace(UPSTREAM_NAME, product)
+
+
+def rebrand_qt_file(text, product):
+    """Every translation that names ONLYOFFICE names the product instead. A message
+    with no translation falls back to its source, so one whose source names
+    ONLYOFFICE gets the rebranded source as its translation."""
+
+    def message(match):
+        source, attributes, translation = match.group(2), match.group(4), match.group(6)
+        if translation:
+            new = rebrand(translation, product)
+        elif UPSTREAM_NAME in source:
+            new = rebrand(source, product)
+            attributes = attributes.replace(' type="unfinished"', "")
+        else:
+            return match.group(0)
+        return match.group(1) + source + match.group(3) + attributes + match.group(5) + new + match.group(7)
+
+    return QT_MESSAGE.sub(message, text)
+
+
+def rebrand_strings_file(text, product):
+    return STRINGS_VALUE.sub(lambda m: m.group(1) + rebrand(m.group(2), product) + m.group(3), text)
+
+
+def rebrand_storyboard(text, product):
+    return STORYBOARD_TITLE.sub(lambda m: m.group(1) + rebrand(m.group(2), product) + m.group(3), text)
+
+
+def rewrite(path, change, product):
+    """Apply change to one file, kept in its encoding (some .strings are UTF-16); True if it changed."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8"
+    text = data.decode(encoding)
+    new = change(text, product)
+    if new == text:
+        return False
+    with open(path, "wb") as handle:
+        handle.write(new.encode(encoding))
+    return True
+
+
+def find_lrelease(qt_dir):
+    """A Qt lrelease under the configured Qt that runs on this machine."""
+    names = ("lrelease.exe", "lrelease") if os.name == "nt" else ("lrelease",)
+    for current, _, files in sorted(os.walk(qt_dir)):
+        for name in names:
+            if name in files and os.path.basename(current) == "bin":
+                candidate = os.path.join(current, name)
+                try:
+                    subprocess.run([candidate, "-version"], capture_output=True, check=True)
+                except (OSError, subprocess.CalledProcessError):
+                    continue
+                return candidate
+    return None
+
+
+def rebrand_app_text(settings, qt_dir):
+    """Name the product in the text the app shows, in every language."""
+    product = settings["identity"]["productName"]
+    macos = 0
+    for current, _, files in os.walk(os.path.join(WORKSPACE, MACOS_TEXT)):
+        for name in files:
+            if name in MACOS_STRINGS_FILES:
+                macos += rewrite(os.path.join(current, name), rebrand_strings_file, product)
+    storyboard = os.path.join(WORKSPACE, MACOS_STORYBOARD)
+    if os.path.isfile(storyboard):
+        macos += rewrite(storyboard, rebrand_storyboard, product)
+    log("named the product in %d macOS text files" % macos)
+
+    langs = os.path.join(WORKSPACE, QT_LANGS)
+    changed = (
+        [
+            os.path.join(langs, name)
+            for name in sorted(os.listdir(langs))
+            if name.endswith(".ts") and rewrite(os.path.join(langs, name), rebrand_qt_file, product)
+        ]
+        if os.path.isdir(langs)
+        else []
+    )
+    if not changed:
+        return
+    if not qt_dir:
+        log("no Qt configured (a macOS build): the Qt translations are not compiled here")
+        return
+    lrelease = find_lrelease(qt_dir)
+    if not lrelease:
+        print(
+            "::warning::no runnable lrelease under %s: the Windows and Linux app text still says %s"
+            % (qt_dir, UPSTREAM_NAME)
+        )
+        return
+    for path in changed:
+        subprocess.run([lrelease, "-silent", path, "-qm", path[: -len(".ts")] + ".qm"], check=True)
+    log("named the product in %d Qt translations" % len(changed))
+
+
 def main():
     root = source_root()
     upstream = read_key_values(os.path.join(root, "UPSTREAM"))
@@ -346,6 +459,7 @@ def main():
     set_build_settings(settings)
     write_notices(build_fields(root, upstream, flavor))
     name_macos_bundle(settings)
+    rebrand_app_text(settings, config.get("qt-dir", ""))
 
     branding = settings["identity"]["brandingName"]
     log("building the AI agent")

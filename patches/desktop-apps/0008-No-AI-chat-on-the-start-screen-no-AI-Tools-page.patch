@@ -160,7 +160,7 @@ index 95843b2..d437994 100644
   * Modified by Market Canopy on 2026-10-24 for Market Canopy Office: scheme links go to the account module first.
   *
   * This program is a free software product. You can redistribute it and/or
-@@ -1998,8 +1999,5 @@ - (void)onStartPageReady:(NSNotification *)notification {
+@@ -1998,9 +1999,6 @@
      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
          [self checkAndSuggestAddonUpdate];
      });
@@ -169,3 +169,4 @@ index 95843b2..d437994 100644
 -    ASCApplicationManager::sendCommandTo(SEND_TO_ALL_START_PAGE, L"addon:status", [[jsonObj jsonString] stdwstring]);
  #endif
  }
+ 
